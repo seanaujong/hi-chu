@@ -78,7 +78,10 @@ describe('buildMoveSection on the real captured battle (our move buttons)', () =
     const html = buildMoveSection(vsEmboar.battle, vsEmboar.active('Noivern'), 'Strength Sap', dataWithEmboar);
     const [, before, after] = /you ([\d.]+)% → ([\d.]+)%/.exec(html)!;
     expect(Number(after)).toBeGreaterThan(Number(before));
-    expect(html).not.toContain('hichu-note');
+    // The sap's OWN line is a gain, so it wears no amber. The after-board below it may: a
+    // 2HKO that survives the −1 Atk is still worth flagging there.
+    const sapBlock = html.slice(0, html.indexOf('</div>'));
+    expect(sapBlock).not.toContain('hichu-note');
   });
 
   it('splits the sap when the target’s surviving roles disagree about its Attack', () => {
@@ -2378,4 +2381,71 @@ describe('the Surfaces grid describes what the six surfaces actually render', ()
       });
     }
   }
+});
+
+describe('a stat-stage move hovered: the ranges on the board it leaves behind', () => {
+  // The private kit is all special, so an Attack change moves nothing of ours — which is
+  // itself a case worth pinning (Swords Dance below).
+  const mine = {myNoivernItem: 'heavydutyboots', myNoivernMoves: ['dracometeor', 'flamethrower', 'hurricane', 'roost']};
+
+  it('shows our moves’ after-range — the SAME number the move tooltip gives once the boost is real', () => {
+    const {battle, active} = loadBattle(mine);
+    const html = buildMoveSection(battle, active('Noivern'), 'Nasty Plot', data);
+    expect(html).toContain('<small>After +2 SpA:</small>');
+    // The after span wears its KO tier — a +2 Draco is a 2HKO, so it comes back amber.
+    const after = /Draco Meteor: [\d.]+–[\d.]+% → <span class="hichu-note">([\d.]+)–([\d.]+)%<\/span>/.exec(html)!;
+    const boosted = loadBattle({...mine, noivernBoosts: {spa: 2}});
+    const button = buildMoveSection(boosted.battle, boosted.active('Noivern'), 'Draco Meteor', data);
+    expect(button).toContain(`<small>Damage:</small> ${after[1]}% - ${after[2]}%`);
+  });
+
+  it('shows the foe’s moves into us under Iron Defense — only the ones a Def boost actually moves', () => {
+    const {battle, active} = loadBattle(mine);
+    const html = buildMoveSection(battle, active('Noivern'), 'Iron Defense', data);
+    expect(html).toContain('<small>After +2 Def:</small>');
+    expect(html).toContain('<small>Incoming:</small>');
+    expect(html).toMatch(/Flip Turn: 37\.2–44\.5% → 18\.2–22\.6%/);
+    expect(html).not.toContain('Surf'); // special — +2 Def leaves it where it was
+  });
+
+  it('renders nothing for a change that moves no range at all', () => {
+    const {battle, active} = loadBattle(mine);
+    expect(buildMoveSection(battle, active('Noivern'), 'Swords Dance', data)).not.toContain('After');
+  });
+
+  it('adds the ⚡ verdict only when the Speed change FLIPS it', () => {
+    const slower = loadBattle({...mine, tentacruelBoosts: {spe: 2}});
+    const flips = buildMoveSection(slower.battle, slower.active('Noivern'), 'Agility', data);
+    expect(flips).toContain('<small>After +2 Spe:</small>');
+    expect(flips).toContain('⚡ you move first — 498 vs 432');
+    // Already faster: Agility changes no answer and no damage, so it says nothing.
+    const {battle, active} = loadBattle(mine);
+    expect(buildMoveSection(battle, active('Noivern'), 'Agility', data)).not.toContain('After');
+  });
+
+  it('carries a target drop into the incoming ranges, below Strength Sap’s own heal line', () => {
+    const {battle, active} = loadBattle({...mine, foeAmoonguss: true});
+    const html = buildMoveSection(battle, active('Noivern'), 'Strength Sap', scenarioDataWithAmoonguss);
+    expect(html).toContain('<small>After foe −1 Atk:</small>');
+    expect(html).toMatch(/Stomping Tantrum: 33\.6–40\.1% → 22\.6–27%/);
+    expect(html.indexOf('you 100%')).toBeLessThan(html.indexOf('After foe'));
+  });
+
+  it('judges the after-board at the HP the sap LEAVES us on, not the HP we hovered at', () => {
+    // At 30% HP a 22.6–27% hit is a real 2HKO threat — but the sap heals us to 82%+ first,
+    // and on that board it is not, so the after span must carry no danger colour.
+    const {battle, active} = loadBattle({...mine, foeAmoonguss: true, myNoivernHpPercent: 0.3});
+    const html = buildMoveSection(battle, active('Noivern'), 'Strength Sap', scenarioDataWithAmoonguss);
+    expect(html).toContain('Stomping Tantrum: 33.6–40.1% → 22.6–27%</p>');
+  });
+
+  it('shows no after-board for a drop the move cannot deliver — a Substitute in the way', () => {
+    // Zoroark-Hisui has no Infiltrator, and Charm is not a sound move, so the doll stops it.
+    const open = loadBattle({ourZoroark: true});
+    expect(buildMoveSection(open.battle, open.active('Zoroark-Hisui'), 'Charm', data)).toContain('After foe −2 Atk');
+    const subbed = loadBattle({ourZoroark: true, tentacruelSubstitute: 'fresh'});
+    const html = buildMoveSection(subbed.battle, subbed.active('Zoroark-Hisui'), 'Charm', data);
+    expect(html).toContain('blocked by Substitute');
+    expect(html).not.toContain('After');
+  });
 });

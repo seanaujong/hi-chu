@@ -187,6 +187,24 @@ export const PREVIEWS: readonly Preview[] = [
     false,
     scenarioDataWithAmoonguss,
   ),
+  moveHover(
+    'Iron Defense: what their hits do afterwards',
+    'A self-buff deals no damage, so the question the hover answers is the board it leaves. Only the foe’s moves a +2 Def actually moves are listed — Surf is special, so it stays off — each as before → after.',
+    {myNoivernItem: 'heavydutyboots', myNoivernMoves: ['dracometeor', 'flamethrower', 'hurricane', 'roost']},
+    'Iron Defense',
+  ),
+  moveHover(
+    'Nasty Plot: what our hits do afterwards',
+    'The after range is the very number the Draco Meteor button shows once the boost is real, and it wears that number’s KO tier — the board being decided on is the one after.',
+    {myNoivernItem: 'heavydutyboots', myNoivernMoves: ['dracometeor', 'flamethrower', 'hurricane', 'roost']},
+    'Nasty Plot',
+  ),
+  moveHover(
+    'Agility that flips who moves first',
+    'A boosted Tentacruel outspeeds us now; +2 Spe takes the race back. The ⚡ line appears only because the answer changes — the same Agility from an already-faster mon says nothing at all.',
+    {myNoivernItem: 'heavydutyboots', myNoivernMoves: ['dracometeor', 'flamethrower', 'hurricane', 'roost'], tentacruelBoosts: {spe: 2}},
+    'Agility',
+  ),
   pokemonHover(
     'Foe active',
     'The information game',

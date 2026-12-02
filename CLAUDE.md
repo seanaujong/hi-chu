@@ -539,6 +539,13 @@ arguments the client passes them.
   the same reason: it siphons the target's Attack as HP rather than dealing damage. States
   where the sap leaves US, one line per distinct outcome when the target's surviving sets
   disagree about its Attack. Amber when Liquid Ooze turns the siphon round.
+- **After-board** (`renderStageChange`) — move tooltip only, BELOW whatever that move's own
+  section says, for a status move that changes stat stages (Iron Defense, Nasty Plot,
+  Growl, Strength Sap…). "After +2 Def:" then up to two of our moves and two `Incoming:`
+  moves whose range the change actually moved, each as `before → after`, and the ⚡ line
+  only when the change FLIPS who moves first. Silent when the change moves nothing, or the
+  move is guaranteed to fail. Randbats carries all three parts; an open format has no pool,
+  so only our outgoing rows (against the bracketed foe).
 - **⚡ speed verdict** (`renderSpeedSection`) — who moves first, as a fact about the (ours,
   theirs) PAIR. Appears standalone leading a foe hover, and again inside each matchup block.
 - **Matchup blocks** (`renderOwnMovesSection`) — one "vs \<foe\>" block per foe active,
@@ -875,6 +882,14 @@ picture and not in this list, this list is the thing that's wrong.
     table (`SURFACES`), plus the one fact under it — is the hovered mon on the field? —
     from which both the withholding and the switch-in hazard preview follow. Zero imports;
     it decides nothing about numbers.
+  - `statstages.ts` — the stat-stage law: which stage change a status move makes
+    (`STAGE_MOVES`, MEASURED from Showdown's dex by `npm run status-move-data`, plus the two
+    moves whose change lives in code — Strength Sap, Belly Drum) and what it LANDS as on one
+    holder: Contrary/Simple, an opponent's drop refused (Clear Body and kin, Clear Amulet,
+    Good as Gold) or answered (Defiant/Competitive), White Herb, the ±6 clamp. Computes no
+    range itself — `section.ts`'s `stageChangeSection` runs the existing calc on the board as
+    it stands and on the board this returns. Magic Bounce and Mirror Armor are treated as
+    refusals (true about the foe, silent about the reflection onto us), a deliberate gap.
   - `moves.ts` — the move tables (data only): the multi-hit table, and the damage callbacks
     of moves that have no base power at all. Exercised end-to-end via `damage.test.ts`
     rather than a colocated test — see `UNTESTED_BY_DESIGN`.
@@ -1127,6 +1142,8 @@ was always undefined.
 | Charge (Electromorphosis/Wind Power/the move Charge) doubles the ATTACKER's next Electric-type move — a full calc gap, not an unset flag: `@smogon/calc` has no Charge mechanic to arm at all | ✅ | `core/damage.ts` (`chargedPower`), `battle/readState.ts` (`readCharged`) | `damage.test.ts`, `readState.test.ts`, `resolve.test.ts` |
 | Magnet Rise zeroes a Ground move's damage against the DEFENDER — a full calc gap, the same shape as Charge: `@smogon/calc` checks Levitate/Air Balloon itself but has no field for this volatile, and Thousand Arrows is excepted the same way it excepts those two | ✅ | `core/damage.ts` (`calcDamage`'s Magnet Rise short-circuit), `battle/readState.ts` (`readMagnetRise`) | `damage.test.ts`, `readState.test.ts`, `resolve.test.ts` |
 | Beat Up hits once per non-fainted, non-statused party member (the user itself always counts) — hit count and per-hit power both come from the roster, a full calc gap `@smogon/calc` has no notion of at all; the roster is a PRIVATE fact, so a foe's Beat Up has none to read and falls through to the calc's own flat zero rather than a guess | ✅ | `core/beatup.ts` (`beatUpHitPowers`), `core/damage.ts` (`beatUpProfile`), `battle/readState.ts` (`readOwnRoster`, `readOwnRosterForServer`) | `beatup.test.ts`, `damage.test.ts`, `readState.test.ts`, `section.test.ts` |
+| A stat-stage move's after-board is the existing calc run on the board it LEAVES — our change exact, the target's applied per still-possible set, nothing shown for a move guaranteed to fail | ✅ | `core/statstages.ts` (`stagesAfter`), `section.ts` (`stageChangeSection`), `core/render.ts` (`renderStageChange`) | `statstages.test.ts`, `render.test.ts`, `section.test.ts` |
+| The stage each status move changes is MEASURED from Showdown's dex, never recalled — the calc's move data carries none | ✅ | `core/statstages.ts` (`STAGE_MOVES`, `STAGE_MOVES_BY_CODE`), `scripts/status-move-data.mjs` (`checkStageMoves`) | `statstages.test.ts`, `npm run status-move-data` |
 | A move with NO base power takes its damage from a callback over current HP — one exact amount, no nHKO ladder, but still stopped by an immunity | ✅ | `core/moves.ts` (`damageCallback`), `core/damage.ts` (`connects`) | `damage.test.ts`, `section.test.ts` |
 | Fickle Beam's 30% power-double mixes into a true KO% — the calc's own untouched power is a real answer to the wrong question, not a missing feature | ✅ | `core/moves.ts` (`randomPowerProfile`), `core/damage.ts` (the random-power branch of `calcDamage`), `core/multihit.ts` (`mixPmf`) | `damage.test.ts`, `render.test.ts` |
 | Strength Sap heals by the target's Attack with BOOSTS applied and every other modifier skipped — exact per set, so distinct outcomes bucket rather than a range | ✅ | `core/strengthsap.ts` (`sappedAttack`, `strengthSap`), `core/render.ts` (`renderStrengthSap`) | `strengthsap.test.ts`, `render.test.ts`, `section.test.ts` |

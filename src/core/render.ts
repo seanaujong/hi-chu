@@ -770,3 +770,80 @@ export function renderSetsSection(model: SetsRenderModel): string {
   const blocks = model.candidates.map((c) => block(setLines(c))).join('');
   return blocks + notesBlock(model.extraNotes);
 }
+
+// --- Move-button hover: the ranges a stat-stage move leaves behind -----------
+
+/** One move's distinct outcomes on the board as it stands, and on the board the stage
+ *  change leaves. `known` marks a foe move it has actually used, as `Incoming:` does. */
+export interface StageRowModel {
+  readonly name: string;
+  readonly before: readonly DamageBucket[];
+  readonly after: readonly DamageBucket[];
+  readonly known?: boolean;
+}
+
+export interface StageChangeModel {
+  /** The nominal change, as `statstages.describeStageChange` words it ("+2 Def"). */
+  readonly change: string;
+  /** OUR moves into the target. */
+  readonly outgoing: readonly StageRowModel[];
+  /** The target's moves into US. Empty where no pool exists to enumerate (open formats). */
+  readonly incoming: readonly StageRowModel[];
+  /** The ⚡ verdict either side of the change — present only where the change touched Speed
+   *  and a pool exists to read the foe's speed from. */
+  readonly speed?: {readonly before: SpeedOrder; readonly after: SpeedOrder};
+  readonly targetLabel?: string;
+}
+
+/** How many rows each direction keeps. The hover is read mid-turn, and the moves that
+ *  decide a set-up turn are the one or two hardest-hitting ones, not the whole list. */
+const STAGE_ROWS_SHOWN = 2;
+
+/** The rows a change actually MOVED, hardest-hitting first, cut to `STAGE_ROWS_SHOWN`. A row
+ *  the change doesn't touch (a special move under Iron Defense) says nothing new, and a
+ *  move's weight is its worst reading on either board, so a drop that defuses a big hit
+ *  still ranks by how big the hit was. */
+function stageRowsWorthShowing(rows: readonly StageRowModel[]): StageRowModel[] {
+  const hi = (bs: readonly DamageBucket[]): number => Math.max(...bs.map((b) => b.report.percent.max));
+  const weight = (r: StageRowModel): number => Math.max(hi(r.before), hi(r.after));
+  return [...rows]
+    .filter((r) => r.before.length > 0 && r.after.length > 0 && spanText(r.before) !== spanText(r.after))
+    .sort((a, b) => weight(b) - weight(a))
+    .slice(0, STAGE_ROWS_SHOWN);
+}
+
+/** "Earthquake: 41.2–48.5% → 20.6–24.3%" — the after span wears its KO tier, because that is
+ *  the board the reader is deciding whether to create. */
+function stageRowLine(row: StageRowModel): string {
+  const name = row.known ? `<b>✓ ${esc(row.name)}</b>` : esc(row.name);
+  return `${name}: ${spanText(row.before)} → ${tierWrap(worstTier(row.after), spanText(row.after))}`;
+}
+
+/** Every answer the ⚡ line could give, lead first — two orders giving the same answers read
+ *  the same to a player, whatever the numbers behind them. */
+function verdictKey(order: SpeedOrder): string {
+  const [lead, ...rest] = order.outcomes;
+  if (!lead) return '';
+  const others = [...new Set(rest.map((o) => o.first))].filter((f) => f !== lead.first).sort();
+  return [lead.first, ...others].join('|');
+}
+
+/**
+ * The after-board of a stat-stage move: a header naming the change, OUR moves whose range it
+ * moved, an `Incoming:` group for THEIR moves whose range it moved, and the ⚡ verdict only
+ * when the change FLIPS it — the rule the "if …" asides keep, since a verdict that reads the
+ * same afterwards tells the reader nothing new. '' when the change moved nothing at all.
+ */
+export function renderStageChange(model: StageChangeModel): string {
+  const outgoing = stageRowsWorthShowing(model.outgoing);
+  const incoming = stageRowsWorthShowing(model.incoming);
+  const flipped = model.speed && verdictKey(model.speed.before) !== verdictKey(model.speed.after);
+  if (outgoing.length === 0 && incoming.length === 0 && !flipped) return '';
+  return block([
+    targetHeader(model.targetLabel),
+    `<small>After ${esc(model.change)}:</small>`,
+    ...outgoing.map(stageRowLine),
+    ...(incoming.length > 0 ? ['<small>Incoming:</small>', ...incoming.map(stageRowLine)] : []),
+    ...(flipped && model.speed ? [speedLine({order: model.speed.after})] : []),
+  ]);
+}

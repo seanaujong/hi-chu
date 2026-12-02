@@ -26,12 +26,17 @@
 //   node scripts/release-status.mjs --ref=<commitish> measure a specific commit instead of main
 //   node scripts/release-status.mjs --check-publish  also verify the last tag actually shipped
 //   node scripts/release-status.mjs --fail-after=14  exit 1 once drift is 14+ days stale
+//   node scripts/release-status.mjs --compare-build  …unless the build is unchanged (see below)
 //   node scripts/release-status.mjs --json           machine-readable, for CI summaries
 
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {mkdtempSync, readdirSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, relative} from 'node:path';
 import {currentBranch, differsFromCheckout, latestReleaseTag, resolveReleaseRef, showAtRef} from './lib/release-range.mjs';
 import {publishVerdict} from './lib/publish-verdict.mjs';
+import {artifactDiff, driftIsStale} from './lib/shipped-change.mjs';
 
 const git = (...args) => execFileSync('git', args, {encoding: 'utf8'}).trim();
 const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
@@ -125,9 +130,55 @@ function publishOutcome(tag) {
   }
 }
 
+/**
+ * `{path: sha256}` for every file `npm run build` writes into dist/ at `commitish` — the
+ * contents of the zip a release at that commit would upload. Built in a throwaway worktree
+ * with that commit's OWN lockfile and build script, because both decide the bytes.
+ * `--ignore-scripts` keeps `prepare` from pointing the shared repo's hooks anywhere.
+ */
+function builtArtifact(commitish) {
+  const dir = mkdtempSync(join(tmpdir(), 'hichu-artifact-'));
+  const quiet = {stdio: 'ignore', cwd: dir};
+  try {
+    execFileSync('git', ['worktree', 'add', '--detach', dir, commitish], {stdio: 'ignore'});
+    execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], quiet);
+    execFileSync('npm', ['run', 'build'], quiet);
+    const dist = join(dir, 'dist');
+    const files = readdirSync(dist, {recursive: true, withFileTypes: true}).filter((e) => e.isFile());
+    return Object.fromEntries(files.map((e) => {
+      const full = join(e.parentPath, e.name);
+      return [relative(dist, full), createHash('sha256').update(readFileSync(full)).digest('hex')];
+    }));
+  } finally {
+    try {
+      execFileSync('git', ['worktree', 'remove', '--force', dir], {stdio: 'ignore'});
+    } catch {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  }
+}
+
+/**
+ * Would releasing now ship anything? See `lib/shipped-change.mjs` for why this builds both
+ * ends rather than reading which paths changed. Opt-in (`--compare-build`) because it runs two
+ * `npm ci`s; only worth paying when there IS unreleased work. A failed build reports
+ * "unknown", which the drift judgement treats as "assume it ships".
+ */
+function shippedChange(tag, commitish) {
+  try {
+    const files = artifactDiff(builtArtifact(tag), builtArtifact(commitish));
+    return files.length ? {state: 'differs', files} : {state: 'identical'};
+  } catch {
+    return {state: 'unknown'};
+  }
+}
+
 const failAfter = Number(process.argv.find((a) => a.startsWith('--fail-after='))?.split('=')[1] ?? NaN);
 const publish = process.argv.includes('--check-publish') ? publishOutcome(tag) : null;
-const stale = state === 'unreleased' && Number.isFinite(failAfter) && (daysStale ?? 0) >= failAfter;
+const shipped = process.argv.includes('--compare-build') && state === 'unreleased' && tag
+  ? shippedChange(tag, sha)
+  : null;
+const stale = driftIsStale({state, daysStale, failAfter, shipped});
 // Only a PROVEN failure breaks the build. 'retried' and 'unknown' are honest uncertainty, and
 // failing on those is how a check that has caught real problems earns a reputation for noise.
 const publishBroken = publish?.state === 'failed';
@@ -147,6 +198,7 @@ const report = {
   suggestedMinor: bump(pkg, 'minor'),
   commits,
   stale,
+  ...(shipped ? {shipped} : {}),
   ...(publish ? {publish} : {}),
 };
 
@@ -173,6 +225,13 @@ if (process.argv.includes('--json')) {
     console.log(`⚠ ${commits.length} commit(s) on ${ref} are NOT released.`);
     console.log(`  last release ${tag}${daysStale !== null ? ` — ${daysStale} day(s) ago` : ''}`);
     console.log(`  declared version is still ${pkg}, so nothing will publish.`);
+    if (shipped?.state === 'identical') {
+      console.log(`  …but the built extension is byte-identical to ${tag}: nothing to ship yet.`);
+    } else if (shipped?.state === 'differs') {
+      console.log(`  the built extension differs from ${tag} in: ${shipped.files.map((f) => f.path).join(', ')}`);
+    } else if (shipped?.state === 'unknown') {
+      console.log(`  ? could not build both ends to compare — assuming the change ships.`);
+    }
   }
   // Which commit these numbers describe, always — on a busy repository the release ref moves
   // between runs, and a bare branch name doesn't say which tip you got. The second line only

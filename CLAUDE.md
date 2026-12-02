@@ -288,6 +288,16 @@ patch/minor. `.github/workflows/release-drift.yml` runs it on every push to `mai
 summary and weekly with `--fail-after=14`, so ordinary between-release drift stays quiet and
 a genuinely forgotten release goes red. It creates no tags and publishes nothing.
 
+**Drift only counts if it would SHIP something.** Dependabot lands dev-tool bumps every week,
+and a release of those uploads a zip byte-identical to the one already in the store — so
+counting commits alone kept the weekly run red for two months over ten such bumps, the
+read-past-it noise that disarms an alarm. `--compare-build` (which `release-drift.yml` always
+passes) builds `dist/` at the last tag and at the measured commit, each in a throwaway worktree
+with its own lockfile, and the weekly failure fires only when the two differ. It compares the
+built output rather than filtering paths because the bytes depend on files that look like
+tooling — esbuild is a devDependency, and it writes `content.js`. A build that fails reads as
+"assume it ships", never as a no-op (`scripts/lib/shipped-change.mjs`).
+
 **It measures `main`, never your checkout** (`scripts/lib/release-range.mjs`, shared with
 `release-notes` so the two can't describe different releases). A release only ships what main
 has — `auto-tag.yml` tags a commit pushed to main — so the range is a fact about main, and

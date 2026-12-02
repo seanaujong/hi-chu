@@ -8,7 +8,8 @@
 # between releases; failing on them would train everyone to ignore the check, which is the
 # same silence in a louder costume. So:
 #   - every push to main writes a job summary (visible, zero noise)
-#   - a weekly run fails once drift is 14+ days old, which is the real smell
+#   - a weekly run fails once drift is 14+ days old AND the built extension differs from the
+#     last release, which is the real smell — dev-tool bumps alone ship nothing
 #
 # Read-only: no tags, no commits, no publishing, no Chrome Web Store traffic. It cannot
 # cause a release, only report the absence of one.
@@ -53,10 +54,13 @@ jobs:
           set -o pipefail
           # --check-publish on every run: a tag whose release run failed is not a slow
           # problem to nag about weekly, it is a shipped-nothing problem to see immediately.
+          # --compare-build: drift only counts if it would SHIP something. A run of dev-tool
+          # bumps leaves dist/ byte-identical, and alarming on that kept this job red for weeks
+          # over a release with nothing in it (see scripts/lib/shipped-change.mjs).
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            node scripts/release-status.mjs --check-publish --fail-after=14 | tee status.txt
+            node scripts/release-status.mjs --check-publish --compare-build --fail-after=14 | tee status.txt
           else
-            node scripts/release-status.mjs --check-publish | tee status.txt
+            node scripts/release-status.mjs --check-publish --compare-build | tee status.txt
           fi
 
       - name: Write the job summary

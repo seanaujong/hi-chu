@@ -187,8 +187,8 @@ failure on your own machine than in a CI log; `player-check` battles against a t
 self-hosted Showdown server it starts itself (`scripts/lib/local-server.mjs` — cloned +
 `npm install`ed into the gitignored `.ps-server/` on first run, a one-time cost of about a
 minute), not real play.pokemonshowdown.com accounts — see the invariants section's
-`myPokemon` bullet. `.github/workflows/e2e.yml` still runs the same two live checks on
-demand (`gh workflow run e2e.yml`) for probing a specific format outside the release flow.
+`myPokemon` bullet. To probe a specific format outside the release flow, run either live check
+with its format id (`node scripts/player-check.mjs gen9hackmonscup`).
 
 **The version number is a judgement, and deriving it from the commit count is not on the
 table.** Keeping a derived `z` in the repo needs CI to commit it to protected `main`, and that

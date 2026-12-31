@@ -10,7 +10,7 @@
 # typecheck/tests + drift-check + player-check — see CLAUDE.md's "Cutting a release")
 # and gates the tag on it: nothing is tagged, let alone released, unless it's green.
 # drift-check hits the LIVE replay.pokemonshowdown.com to pick a recent replay, which
-# is real flakiness this repo has always accepted for this check (see e2e.yml) — a bad
+# is real flakiness this repo has always accepted for this check — a bad
 # run here is retried by re-running THIS job, not by bumping the version again, since
 # no tag was ever created.
 #

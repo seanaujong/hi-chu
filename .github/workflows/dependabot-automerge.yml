@@ -10,7 +10,11 @@
 # to pass before actually merging. If `check` fails, the PR just sits there unmerged.
 name: Dependabot auto-merge
 
-on: pull_request_target
+# The trigger is `pull_request`, not `pull_request_target`: GitHub's default event policy
+# refuses the latter on public repositories, and the run dies at startup with no job to read.
+# The `permissions` block below is what lets a Dependabot-triggered `pull_request` run merge,
+# since its token is read-only until a workflow asks for more.
+on: pull_request
 
 permissions:
   contents: write

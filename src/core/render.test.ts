@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {koText, renderMoveSection, renderNotes, renderOwnMovesSection, renderSetsSection, renderSpeedSection, renderStrengthSap, type MoveRenderModel, type OwnMovesModel, type SetsRenderModel} from './render.js';
+import {koText, renderMoveSection, renderNotes, renderOwnMovesSection, renderSetsSection, renderSpeedSection, renderStageChange, renderStrengthSap, type MoveRenderModel, type OwnMovesModel, type SetsRenderModel} from './render.js';
 import type {DamageReport} from './damage.js';
 
 function report(over: Partial<DamageReport> & {move: string}): DamageReport {
@@ -860,5 +860,65 @@ describe('renderStrengthSap', () => {
 
   it('renders nothing at all when there is no outcome to state', () => {
     expect(renderStrengthSap({before: 0, outcomes: []}, 'Tentacruel')).toBe('');
+  });
+});
+
+describe('renderStageChange', () => {
+  const span = (move: string, min: number, max: number, koChance = 0) =>
+    [{label: '', report: report({move, percent: {min, max, mean: (min + max) / 2}, koChance})}];
+  const row = (name: string, before: [number, number], after: [number, number, number?], known?: boolean) => ({
+    name,
+    before: span(name, ...before),
+    after: span(name, after[0], after[1], after[2] ?? 0),
+    ...(known !== undefined ? {known} : {}),
+  });
+  const order = (ourSpeed: number, foe: number) => ({
+    ourSpeed,
+    trickRoom: false,
+    outcomes: [{speed: foe, label: '', first: (ourSpeed > foe ? 'ours' : 'theirs') as 'ours' | 'theirs'}],
+  });
+
+  it('reads before → after for each moved row, under a header naming the change', () => {
+    const html = renderStageChange({
+      change: '+2 Def',
+      outgoing: [],
+      incoming: [row('Earthquake', [41.2, 48.5], [20.6, 24.3], true)],
+    });
+    expect(html).toContain('<small>After +2 Def:</small>');
+    expect(html).toContain('<small>Incoming:</small>');
+    expect(html).toContain('<b>✓ Earthquake</b>: 41.2–48.5% → 20.6–24.3%');
+  });
+
+  it('drops a row the change did not move, and keeps the two hardest-hitting of the rest', () => {
+    const html = renderStageChange({
+      change: '+2 Atk',
+      outgoing: [
+        row('Shadow Ball', [30, 36], [30, 36]), // special: Swords Dance doesn't touch it
+        row('Aqua Jet', [10, 12], [20, 24]),
+        row('Close Combat', [50, 60], [99, 117]),
+        row('Knock Off', [30, 35], [60, 70]),
+      ],
+      incoming: [],
+    });
+    expect(html).not.toContain('Shadow Ball');
+    expect(html).not.toContain('Aqua Jet');
+    expect(html.indexOf('Close Combat')).toBeLessThan(html.indexOf('Knock Off'));
+    expect(html).not.toContain('Incoming:');
+  });
+
+  it('wears the after span’s KO tier — red is the board being created', () => {
+    const html = renderStageChange({change: '+2 Atk', outgoing: [row('Close Combat', [50, 60], [99, 117, 0.9])], incoming: []});
+    expect(html).toContain('50–60% → <b class="hichu-ko">99–117%</b>');
+  });
+
+  it('shows the ⚡ verdict only when the change FLIPS it', () => {
+    const flips = renderStageChange({change: '+1 Atk, +1 Spe', outgoing: [], incoming: [], speed: {before: order(200, 250), after: order(300, 250)}});
+    expect(flips).toContain('⚡ you move first — 300 vs 250');
+    const holds = renderStageChange({change: '+1 Atk, +1 Spe', outgoing: [], incoming: [], speed: {before: order(260, 250), after: order(390, 250)}});
+    expect(holds).toBe('');
+  });
+
+  it('renders nothing when the change moved nothing', () => {
+    expect(renderStageChange({change: '+2 Def', outgoing: [row('Surf', [30, 36], [30, 36])], incoming: []})).toBe('');
   });
 });

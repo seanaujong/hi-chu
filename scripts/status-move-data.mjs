@@ -2,7 +2,8 @@
 // moves inflict which major status, and which carry Showdown's `powder` flag. Also re-derives
 // `src/core/movetargets.ts`'s `NON_OPPONENT_TARGET_MOVES` — every Status move whose real
 // target is NOT opponent-directed, which @smogon/calc's own move data can't tell you (see that
-// file's docblock).
+// file's docblock). And `src/core/statstages.ts`'s `STAGE_MOVES` — every gen 9 Status move's
+// stat-stage change, which the calc's move data does not carry at all (`checkStageMoves`).
 //
 // Unlike `choice-exclusions.mjs`'s law, this is not emergent generator behaviour — it's
 // deterministic data sitting directly on each move's own dex record. So this script doesn't
@@ -127,11 +128,75 @@ async function main() {
     console.log(`\nDeclared in NON_OPPONENT_TARGET_MOVES but the dex now targets the opponent for them: ${staleTarget.join(', ')}`);
   }
 
+  if (checkStageMoves(Dex)) failed = true;
+
   if (failed) {
     process.exitCode = 1;
     return;
   }
-  console.log('\nOK: movefails.ts\'s and movetargets.ts\'s tables cover everything this run measured.');
+  console.log('\nOK: movefails.ts\'s, movetargets.ts\'s and statstages.ts\'s tables cover everything this run measured.');
+}
+
+/** The five stats a damage or speed range reads — accuracy and evasion change none. */
+const RANGE_STATS = ['atk', 'def', 'spa', 'spd', 'spe'];
+/** The sides `statstages.ts` speaks for: the user itself, or the foe. A move aimed only at an
+ *  ally (Coaching, Aromatic Mist) changes nothing in a matchup with the foe. */
+const ALLY_ONLY_TARGETS = new Set(['adjacentAlly', 'adjacentAllyOrSelf']);
+
+/**
+ * Re-derives `src/core/statstages.ts`'s `STAGE_MOVES` from gen 9's dex: every Status move
+ * whose `boosts` field touches a range-bearing stat, split by whether `target` reaches the
+ * foe. Gen 9 only, because the table claims gen 9 and nothing older. Compared EXACTLY — a
+ * wrong magnitude (Cotton Guard +3, not +2) is as false as a missing move. Also asserts every
+ * `STAGE_MOVES_BY_CODE` move still has no `boosts` field, so none can live in both tables.
+ * Returns true on a disagreement.
+ */
+function checkStageMoves(Dex) {
+  const dex = Dex.forGen(9);
+  const measured = new Map();
+  for (const move of dex.moves.all()) {
+    if (move.category !== 'Status' || move.isNonstandard || !move.boosts) continue;
+    if (ALLY_ONLY_TARGETS.has(move.target)) continue;
+    const delta = Object.fromEntries(RANGE_STATS.filter((s) => move.boosts[s] !== undefined).map((s) => [s, move.boosts[s]]));
+    if (Object.keys(delta).length === 0) continue;
+    measured.set(toId(move.id), {[OPPONENT_TARGETS.has(move.target) ? 'target' : 'user']: delta});
+  }
+
+  const src = readFileSync(fileURLToPath(new URL('../src/core/statstages.ts', import.meta.url)), 'utf8');
+  const rows = (name) => {
+    const body = new RegExp(`const ${name}[^=]*=\\s*new Map<[^>]*>\\(\\[(.*?)\\n\\]\\);`, 's').exec(src);
+    if (!body) throw new Error(`could not find ${name} in src/core/statstages.ts`);
+    return new Map([...body[1].matchAll(/\['([a-z0-9]+)', \{(user|target): \{([^}]*)\}\}\]/g)].map(([, id, side, stats]) => [
+      id,
+      {[side]: Object.fromEntries([...stats.matchAll(/(\w+): (-?\d+)/g)].map(([, s, n]) => [s, Number(n)]))},
+    ]));
+  };
+  const declared = rows('STAGE_MOVES');
+  const byCode = rows('STAGE_MOVES_BY_CODE');
+  const key = (change) => JSON.stringify(Object.entries(change).map(([side, d]) => [side, RANGE_STATS.filter((s) => s in d).map((s) => [s, d[s]])]));
+
+  console.log(`\nStatus moves that change a range-bearing stage, gen 9 (${measured.size}):`);
+  for (const [id, change] of measured) console.log(`  ${id.padEnd(16)} ${key(change)}`);
+
+  let failed = false;
+  const wrong = [...measured].filter(([id, change]) => !declared.has(id) || key(declared.get(id)) !== key(change)).map(([id]) => id);
+  if (wrong.length > 0) {
+    console.error(`\nFAIL: STAGE_MOVES is missing or misstates: ${wrong.join(', ')}. Copy the measured line above ` +
+      'into src/core/statstages.ts — a wrong entry previews a board the move never makes.');
+    failed = true;
+  }
+  const stale = [...declared.keys()].filter((id) => !measured.has(id));
+  if (stale.length > 0) {
+    console.error(`\nFAIL: STAGE_MOVES lists moves the dex no longer gives a range-bearing boost: ${stale.join(', ')}.`);
+    failed = true;
+  }
+  const grewBoosts = [...byCode.keys()].filter((id) => dex.moves.get(id).boosts);
+  if (grewBoosts.length > 0) {
+    console.error(`\nFAIL: STAGE_MOVES_BY_CODE lists moves that now carry a boosts field: ${grewBoosts.join(', ')}. ` +
+      'Move them into STAGE_MOVES so the measurement covers them.');
+    failed = true;
+  }
+  return failed;
 }
 
 await main();

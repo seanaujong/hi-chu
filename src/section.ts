@@ -19,6 +19,7 @@ import {type DamageBucket} from './core/variants.js';
 import {candidateDamageByMove, incomingDamageBuckets, moveDamageBuckets, type DamageContext} from './core/variantdamage.js';
 import {compareSpeed, finalSpeed, speedBuckets, type SpeedOrder} from './core/speed.js';
 import {strengthSap} from './core/strengthsap.js';
+import {describeStageChange, stageChangeOf, touchesSpeed, withStagesAfter, type StageChange} from './core/statstages.js';
 import {
   renderMoveSection,
   renderNotes,
@@ -26,6 +27,7 @@ import {
   renderPainSplit,
   renderSetsSection,
   renderSpeedSection,
+  renderStageChange,
   renderStrengthSap,
   type CandidateBlock,
   type MoveKnowledgeRow,
@@ -1086,7 +1088,8 @@ export function buildMoveSection(
       };
       const attacker = withPreviews(resolveMon(attackerFacts, attackerEntry));
       // Name each target only when there's more than one (doubles) — singles keeps native parity.
-      return foes.map((foe) => moveVsFoe(attacker, foe, moveName, format, data, battle, readFacts, foes.length > 1)).join('');
+      const us: OurSide = {side: pokemon.side, moves: readOwnMoves(battle, pokemon) ?? []};
+      return foes.map((foe) => moveVsFoe(attacker, us, foe, moveName, format, data, battle, readFacts, foes.length > 1)).join('');
     }
     case 'open': {
       // No pool to match the item/ability against: the raw id form goes straight in — the
@@ -1106,8 +1109,9 @@ export function buildMoveSection(
       };
       const attacker = withPreviews(resolveMon(attackerFacts, entryOrMinimal(undefined, attackerFacts)));
       const variantsFor = openVariantsFor(format.gen);
+      const us: OurSide = {side: pokemon.side, moves: readOwnMoves(battle, pokemon) ?? []};
       const sections = foes
-        .map((foe) => openMoveVsFoe(attacker, foe, moveName, format, battle, readFacts, variantsFor, foes.length > 1))
+        .map((foe) => openMoveVsFoe(attacker, us, foe, moveName, format, battle, readFacts, variantsFor, foes.length > 1))
         .join('');
       return sections ? sections + renderNotes([OPEN_FORMAT_NOTE]) : '';
     }
@@ -1121,6 +1125,7 @@ export function buildMoveSection(
  *  no variants for them, since even Pain Split's HP swing would rest on an assumed max. */
 function openMoveVsFoe(
   attacker: ResolvedMon,
+  us: OurSide,
   defenderMon: ClientPokemon,
   moveName: string,
   format: {gen: number; doubles: boolean},
@@ -1130,11 +1135,96 @@ function openMoveVsFoe(
   label: boolean,
 ): string {
   const defenderFacts = readFacts(defenderMon);
-  const defenderVariants = variantsFor(defenderFacts)(moveName);
+  const targetLabel = label ? defenderFacts.speciesForme : undefined;
+  const variantsForMove = variantsFor(defenderFacts);
+  // A stat-stage move has no defender variants of its own (it is a Status move), so its
+  // after-board brackets the foe per OUR move instead. No pool, so no Incoming and no ⚡.
+  const change = stageChangeOf(moveName, readFieldFacts(battle, defenderMon.side).weather);
+  if (change) {
+    return stageChangeSection({
+      attacker, us, defenderMon, moveName, change, format, battle, targetLabel,
+      defenderVariantsFor: variantsForMove, incoming: [], speedVariants: undefined,
+    });
+  }
+  const defenderVariants = variantsForMove(moveName);
   if (defenderVariants.length === 0) return '';
   const field = readFieldFacts(battle, defenderMon.side);
-  const targetLabel = label ? defenderFacts.speciesForme : undefined;
   return moveSectionHtml(attacker, defenderFacts, defenderVariants, moveName, format, field, targetLabel);
+}
+
+/** Our active as a stat-stage move's after-board needs it: its private moveset (the rows
+ *  going OUT), and the side it stands on (the field read for the rows coming IN). */
+interface OurSide {
+  readonly side: ClientSide | undefined;
+  readonly moves: readonly string[];
+}
+
+/**
+ * The after-board of a stat-stage move (`core/statstages.ts`): the ranges on the board as it
+ * stands and on the board the move leaves, from the one calc run twice. Our own change is
+ * exact (our ability and item are private facts we hold); the target's is applied per
+ * still-possible set, so a hidden Clear Body or Defiant becomes a span rather than a guess.
+ *
+ * Every range here already has a home on some other surface, and this one reads each the
+ * same way: the rows going OUT read the field with the foe defending, the rows coming IN
+ * with OUR side defending — the orientation trap `ownMovesSection` also has to get right.
+ * Skipped entirely when the move is guaranteed to fail (a Substitute in front of Growl):
+ * the after-board of a move that does nothing is the board as it stands.
+ */
+function stageChangeSection(args: {
+  readonly attacker: ResolvedMon;
+  readonly us: OurSide;
+  readonly defenderMon: ClientPokemon;
+  readonly moveName: string;
+  readonly change: StageChange;
+  readonly format: {gen: number; doubles: boolean};
+  readonly battle: ClientBattle;
+  readonly targetLabel: string | undefined;
+  /** What the foe could still be, per OUR move — one pool in randbats, a per-category
+   *  bracket in an open format. */
+  readonly defenderVariantsFor: (move: string) => readonly SetVariant[];
+  /** The foe's own moves into us, already narrowed. Empty where no pool exists. */
+  readonly incoming: ReturnType<IncomingMovesFor>;
+  /** The foe's still-possible speeds, or undefined where no pool exists to read one. */
+  readonly speedVariants: readonly SetVariant[] | undefined;
+  /** Our HP on the after-board, as a fraction, when the move itself moves it (Strength
+   *  Sap's heal). The KO tier an incoming row wears is relative to it, so the board after a
+   *  heal must not be judged at the HP from before it. */
+  readonly hpAfter?: number;
+}): string {
+  const {attacker, us, defenderMon, moveName, change, format, battle} = args;
+  const probe = args.defenderVariantsFor(moveName)[0] ?? args.speedVariants?.[0] ?? args.incoming[0]?.variants[0];
+  if (change.target && probe && evaluateMoveFailure(attacker, probe.mon, moveName, format.gen)) return '';
+
+  const staged = withStagesAfter(attacker, change.user, false);
+  const attackerAfter = args.hpAfter !== undefined ? {...staged, hpPercent: args.hpAfter} : staged;
+  const after = (vs: readonly SetVariant[]): SetVariant[] => vs.map((v) => ({...v, mon: withStagesAfter(v.mon, change.target, true)}));
+  // nhkoTurns 2 is what lets the after span wear its 2HKO tier, as the sets view's does.
+  const outCtx = {...ctxOf(format, readFieldFacts(battle, defenderMon.side)), nhkoTurns: 2};
+  const inCtx = {...ctxOf(format, readFieldFacts(battle, us.side)), nhkoTurns: 2};
+
+  const outgoing = us.moves.map((move) => {
+    const foe = args.defenderVariantsFor(move);
+    const before = moveDamageBuckets(attacker, foe, move, outCtx);
+    return {name: before[0]?.report.move ?? move, before, after: moveDamageBuckets(attackerAfter, after(foe), move, outCtx)};
+  });
+  const incoming = args.incoming.map(({move, known, variants}) => ({
+    name: move,
+    known,
+    before: incomingDamageBuckets(attacker, variants, move, inCtx),
+    after: incomingDamageBuckets(attackerAfter, after(variants), move, inCtx),
+  }));
+  const speedVariants = args.speedVariants;
+  const before = speedVariants && touchesSpeed(change) ? speedOrderVs(attacker, speedVariants, outCtx.field, format.gen) : undefined;
+  const afterOrder = speedVariants && before ? speedOrderVs(attackerAfter, after(speedVariants), outCtx.field, format.gen) : undefined;
+
+  return renderStageChange({
+    change: describeStageChange(change),
+    outgoing,
+    incoming,
+    ...(before && afterOrder ? {speed: {before, after: afterOrder}} : {}),
+    ...(args.targetLabel ? {targetLabel: args.targetLabel} : {}),
+  });
 }
 
 /** One target's damage section: `attacker`'s `moveName` into `defenderMon`. `label` names the
@@ -1142,6 +1232,7 @@ function openMoveVsFoe(
  *  so spread moves take their 0.75×. */
 function moveVsFoe(
   attacker: ResolvedMon,
+  us: OurSide,
   defenderMon: ClientPokemon,
   moveName: string,
   format: {gen: number; doubles: boolean},
@@ -1171,17 +1262,36 @@ function moveVsFoe(
     ...resolveVariants(defenderFacts, entryOrMinimal(defenderEntry, defenderFacts)),
     ...illusionVariants(defenderFacts, defenderEntry, feedSource(data), settledElsewhere(defenderMon.side)),
   ];
-  const defenderVariants = revealsAgainst(battle, defenderMon, data, format, readFacts)?.narrow(all) ?? all;
+  const reveals = revealsAgainst(battle, defenderMon, data, format, readFacts);
+  const defenderVariants = reveals?.narrow(all) ?? all;
+  const field = readFieldFacts(battle, defenderMon.side);
 
+  // A stat-stage move's after-board rides below whatever the move's own section says (a
+  // Strength Sap heal, a "fails" line, or nothing at all for a self-buff). The foe's moves
+  // into us are the same pool, narrowed by the same reveals, the `Incoming:` group reads.
   // Strength Sap deals no damage either — it siphons the target's Attack as HP, so the
   // calc's zero says nothing and the swing replaces it. It reads the same variants the
   // damage path does, because the axis that splits it is the target's own spread.
-  if (toId(moveName) === 'strengthsap') {
-    return renderStrengthSap(strengthSap(attacker, defenderVariants, format.gen), targetLabel);
-  }
+  const sap = toId(moveName) === 'strengthsap' ? strengthSap(attacker, defenderVariants, format.gen) : undefined;
+  // The after-board stands on the LOWEST HP the sap can leave us on — the same worst case
+  // the KO colour claims everywhere, and the one a Liquid Ooze set makes lower still.
+  const hpAfter = sap && sap.outcomes.length > 0 ? Math.min(...sap.outcomes.map((o) => o.after)) / 100 : undefined;
 
-  const field = readFieldFacts(battle, defenderMon.side);
-  return moveSectionHtml(attacker, defenderFacts, defenderVariants, moveName, format, field, targetLabel);
+  const change = stageChangeOf(moveName, field.weather);
+  const stageHtml = change
+    ? stageChangeSection({
+        attacker, us, defenderMon, moveName, change, format, battle, targetLabel,
+        defenderVariantsFor: () => defenderVariants,
+        incoming: incomingMovesSupplier(feedSource(data), statusMoveReader(battle))(defenderFacts)
+          .map((row) => ({...row, variants: reveals?.narrow(row.variants) ?? row.variants})),
+        speedVariants: defenderVariants,
+        ...(hpAfter !== undefined ? {hpAfter} : {}),
+      })
+    : '';
+
+  if (sap) return renderStrengthSap(sap, targetLabel) + stageHtml;
+
+  return moveSectionHtml(attacker, defenderFacts, defenderVariants, moveName, format, field, targetLabel) + stageHtml;
 }
 
 /**

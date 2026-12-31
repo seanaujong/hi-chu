@@ -2,15 +2,24 @@
 # hi-chu computes. `dependabot.yml`'s own npm split exists for this — the `development`
 # group can't touch damage math, so it's safe to wave through once CI is green; the
 # `production` group (@smogon/calc — the calc IS the damage math) stays manual-review
-# always, no matter how small the version bump looks. github-actions bumps (SHA-pinned,
-# so a moved tag can't swap in new code) are the other safe slice.
+# always, no matter how small the version bump looks.
+#
+# github-actions bumps stay manual too, for the release pipeline's sake rather than for
+# their own risk. They edit workflow files, and GitHub refuses to let auto-tag.yml's token
+# tag a commit whose workflow files differ from main's. One landing while auto-tag's `verify`
+# job runs therefore blocks the tag, and nothing retries it: a merge made with GITHUB_TOKEN
+# triggers no workflows. Merge them by hand, when no release is in flight.
 #
 # This does NOT bypass CI: `gh pr merge --auto` enables GitHub's native auto-merge, which
 # waits for the branch-protection-required `check` status (see main's branch protection)
 # to pass before actually merging. If `check` fails, the PR just sits there unmerged.
 name: Dependabot auto-merge
 
-on: pull_request_target
+# The trigger is `pull_request`, not `pull_request_target`: GitHub's default event policy
+# refuses the latter on public repositories, and the run dies at startup with no job to read.
+# The `permissions` block below is what lets a Dependabot-triggered `pull_request` run merge,
+# since its token is read-only until a workflow asks for more.
+on: pull_request
 
 permissions:
   contents: write
@@ -27,11 +36,10 @@ jobs:
         with:
           github-token: '${{ secrets.GITHUB_TOKEN }}'
 
-      - name: Auto-merge github-actions and npm dev-group bumps
+      - name: Auto-merge npm dev-group bumps
         if: |
-          steps.metadata.outputs.package-ecosystem == 'github_actions' ||
-          (steps.metadata.outputs.package-ecosystem == 'npm_and_yarn' &&
-           steps.metadata.outputs.dependency-group == 'development')
+          steps.metadata.outputs.package-ecosystem == 'npm_and_yarn' &&
+          steps.metadata.outputs.dependency-group == 'development'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
